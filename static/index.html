@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GlobeNews</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/style.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170/build/three.module.js",
+      "jsm/":  "https://cdn.jsdelivr.net/npm/three@0.170/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+  <!-- ── Background colour blobs (glassmorphism layer) ────────────── -->
+  <div class="bg-blobs" aria-hidden="true">
+    <span class="blob blob-1"></span>
+    <span class="blob blob-2"></span>
+    <span class="blob blob-3"></span>
+    <span class="blob blob-4"></span>
+  </div>
+
+  <!-- ── Header ───────────────────────────────────────────────────── -->
+  <header id="app-header">
+    <div id="logo">
+      <div class="logo-icon">
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="14" cy="14" r="13" stroke="url(#lg)" stroke-width="2"/>
+          <ellipse cx="14" cy="14" rx="5.5" ry="13" stroke="url(#lg)" stroke-width="1.5"/>
+          <line x1="1.5" y1="14" x2="26.5" y2="14" stroke="url(#lg)" stroke-width="1.5"/>
+          <line x1="3" y1="8.5" x2="25" y2="8.5" stroke="url(#lg)" stroke-width="1.2" stroke-dasharray="2 1"/>
+          <line x1="3" y1="19.5" x2="25" y2="19.5" stroke="url(#lg)" stroke-width="1.2" stroke-dasharray="2 1"/>
+          <defs>
+            <linearGradient id="lg" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#60a5fa"/>
+              <stop offset="1" stop-color="#a78bfa"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
+      <span class="logo-text">GlobeNews</span>
+    </div>
+
+    <div id="search-bar">
+      <input
+        id="search-input"
+        type="text"
+        placeholder="Search any place on Earth..."
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button id="search-btn" aria-label="Search">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+      </button>
+    </div>
+
+    <button id="theme-toggle" aria-label="Toggle theme" title="Toggle light/dark mode">
+      <span id="theme-icon">☀️</span>
+    </button>
+  </header>
+
+  <!-- ── Globe + Zoom Bar ─────────────────────────────────────────── -->
+  <div id="globe-wrapper">
+    <div id="globe-container"></div>
+    <div id="globe-fade-bottom"></div>
+
+    <div id="zoom-bar">
+      <span class="zoom-label">Scope:</span>
+      <button class="zoom-level" data-level="neighborhood">Neighborhood</button>
+      <button class="zoom-level active" data-level="city">City</button>
+      <button class="zoom-level" data-level="state">State</button>
+      <button class="zoom-level" data-level="country">Country</button>
+      <button class="zoom-level" data-level="continent">Continent</button>
+    </div>
+
+    <div id="location-label"></div>
+  </div>
+
+  <!-- ── News Results ──────────────────────────────────────────────── -->
+  <section id="news-section">
+    <div id="news-header" style="display:none;">
+      <h2 id="news-title">News for <span id="news-location-name"></span></h2>
+      <span id="news-count"></span>
+    </div>
+    <div id="news-results"></div>
+    <div id="news-empty" style="display:none;">
+      <p>No news found for this location. Try a different zoom level or location.</p>
+    </div>
+  </section>
+
+  <!-- ── Shared State (must load before other JS) ──────────────────── -->
+  <script>
+    window.GlobeState = {
+      lat: null,
+      lng: null,
+      hierarchy: null,
+      zoomLevel: 'city',
+
+      onLocationSelected: async function(lat, lng) {
+        window.GlobeState.lat = lat;
+        window.GlobeState.lng = lng;
+
+        // Show loading indicator in location label
+        const label = document.getElementById('location-label');
+        label.textContent = 'Locating...';
+        label.style.display = 'block';
+
+        try {
+          const res = await fetch('/api/geocode/reverse', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ lat, lng }),
+          });
+          const data = await res.json();
+          window.GlobeState.hierarchy = data;
+
+          // Show resolved location name
+          const name = data[window.GlobeState.zoomLevel] || data.country || 'Unknown location';
+          label.textContent = name;
+
+          // Update globe and news
+          if (window.GlobeAPI) {
+            window.GlobeAPI.dropPin(lat, lng);
+          }
+          if (window.NewsAPI) {
+            window.NewsAPI.fetchAndRender();
+          }
+        } catch (e) {
+          label.textContent = 'Could not resolve location';
+        }
+      }
+    };
+  </script>
+
+  <!-- ── App modules ──────────────────────────────────────────────── -->
+  <script type="module" src="/static/js/globe.js"></script>
+  <script src="/static/js/search.js"></script>
+  <script src="/static/js/zoombar.js"></script>
+  <script src="/static/js/news.js"></script>
+
+</body>
+</html>
