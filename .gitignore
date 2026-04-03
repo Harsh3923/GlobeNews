@@ -1,0 +1,28 @@
+# Secrets
+.env
+credentials.json
+token.json
+
+# Docs / instructions
+*.md
+workflows/
+
+# Temporary processing files
+.tmp/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# Node (if frontend is added)
+node_modules/
+.next/
+
+# OS
+.DS_Store
+Thumbs.db
