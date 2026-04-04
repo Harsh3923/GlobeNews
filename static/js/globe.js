@@ -135,7 +135,7 @@ function init() {
   renderer.toneMapping          = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure  = 1.0;
   renderer.outputColorSpace     = THREE.LinearSRGBColorSpace;
-  renderer.setClearColor(currentTheme === 'dark' ? 0x060614 : 0xc8d8f0, 1);
+  renderer.setClearColor(currentTheme === 'dark' ? 0x0c0a06 : 0xe0d8c0, 1);
 
   // Fade canvas in once textures load
   renderer.domElement.style.opacity    = '0';
@@ -294,7 +294,7 @@ function dropPin(lat, lng) {
 function setTexture(theme) {
   currentTheme = theme;
   if (renderer) {
-    renderer.setClearColor(theme === 'dark' ? 0x060614 : 0xc8d8f0, 1);
+    renderer.setClearColor(theme === 'dark' ? 0x0c0a06 : 0xe0d8c0, 1);
   }
   if (lightsMesh) {
     const isDark = theme === 'dark';
