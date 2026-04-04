@@ -1,5 +1,5 @@
 /**
- * globe.js — Three.js interactive globe (bobbyroe/3d-globe-with-threejs style)
+ * globe.js — Photorealistic Three.js Earth (bobbyroe/threejs-earth style)
  * Exposes window.GlobeAPI = { flyTo, dropPin, setTexture }
  */
 
@@ -17,6 +17,7 @@ const ZOOM_ALTITUDES = {
 };
 
 let scene, camera, renderer, controls, pinMesh;
+let lightsMesh, cloudsMesh;
 let flyTarget = null;
 let currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
 
@@ -37,6 +38,48 @@ function xyzToLatLng(v) {
   const lat = Math.asin(v.y / r) * 180 / Math.PI;
   const lng = Math.atan2(-v.z, v.x) * 180 / Math.PI;
   return { lat, lng };
+}
+
+// ── Fresnel atmosphere shader ─────────────────────────────────────────────────
+
+function getFresnelMat({ rimHex = 0x0088ff, facingHex = 0x000000 } = {}) {
+  const uniforms = {
+    color1:       { value: new THREE.Color(rimHex) },
+    color2:       { value: new THREE.Color(facingHex) },
+    fresnelBias:  { value: 0.1 },
+    fresnelScale: { value: 1.0 },
+    fresnelPower: { value: 4.0 },
+  };
+  const vertexShader = `
+    uniform float fresnelBias;
+    uniform float fresnelScale;
+    uniform float fresnelPower;
+    varying float vReflectionFactor;
+    void main() {
+      vec4 mvPosition    = modelViewMatrix * vec4(position, 1.0);
+      vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+      vec3 worldNormal   = normalize(mat3(modelMatrix[0].xyz, modelMatrix[1].xyz, modelMatrix[2].xyz) * normal);
+      vec3 I             = worldPosition.xyz - cameraPosition;
+      vReflectionFactor  = fresnelBias + fresnelScale * pow(1.0 + dot(normalize(I), worldNormal), fresnelPower);
+      gl_Position        = projectionMatrix * mvPosition;
+    }
+  `;
+  const fragmentShader = `
+    uniform vec3 color1;
+    uniform vec3 color2;
+    varying float vReflectionFactor;
+    void main() {
+      float f      = clamp(vReflectionFactor, 0.0, 1.0);
+      gl_FragColor = vec4(mix(color2, color1, vec3(f)), f);
+    }
+  `;
+  return new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader,
+    fragmentShader,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+  });
 }
 
 // ── Starfield ─────────────────────────────────────────────────────────────────
@@ -62,44 +105,14 @@ function makeStarfield(numStars = 1000) {
   return new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.15, vertexColors: true, fog: false }));
 }
 
-// ── GeoJSON land outlines ──────────────────────────────────────────────────────
+// ── Invisible sphere for raycasting ──────────────────────────────────────────
 
-function makeGeoLines(json) {
-  const group = new THREE.Group();
-
-  function drawRing(coords) {
-    if (!coords || coords.length < 2) return;
-    const pts = coords.map(([lng, lat]) => latLngToXYZ(lat, lng, GLOBE_RADIUS + 0.003));
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const hue = 0.3 + (Math.random() * 0.4 - 0.2);
-    const mat = new THREE.LineBasicMaterial({
-      color: new THREE.Color().setHSL(hue, 1.0, 0.55),
-      transparent: true,
-      opacity: 0.9,
-    });
-    group.add(new THREE.Line(geo, mat));
-  }
-
-  const features = json.features || [json];
-  for (const f of features) {
-    const g = f.geometry || f;
-    if (!g) continue;
-    if      (g.type === 'Polygon')         g.coordinates.forEach(drawRing);
-    else if (g.type === 'MultiPolygon')    g.coordinates.forEach(p => p.forEach(drawRing));
-    else if (g.type === 'LineString')      drawRing(g.coordinates);
-    else if (g.type === 'MultiLineString') g.coordinates.forEach(drawRing);
-  }
-
-  return group;
-}
-
-// ── Init ──────────────────────────────────────────────────────────────────────
-
-// Invisible sphere used only for raycasting clicks
 const clickSphere = new THREE.Mesh(
   new THREE.SphereGeometry(GLOBE_RADIUS, 32, 32),
   new THREE.MeshBasicMaterial({ visible: false })
 );
+
+// ── Init ──────────────────────────────────────────────────────────────────────
 
 function init() {
   const container = document.getElementById('globe-container');
@@ -108,9 +121,8 @@ function init() {
   const w = container.clientWidth;
   const h = container.clientHeight;
 
-  // Scene
+  // Scene (no fog — Fresnel glow needs a clean limb)
   scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x060614, 0.04);
 
   // Camera
   camera = new THREE.PerspectiveCamera(50, w / h, 0.1, 200);
@@ -120,7 +132,14 @@ function init() {
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(w, h);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping          = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure  = 1.0;
+  renderer.outputColorSpace     = THREE.LinearSRGBColorSpace;
   renderer.setClearColor(currentTheme === 'dark' ? 0x060614 : 0xc8d8f0, 1);
+
+  // Fade canvas in once textures load
+  renderer.domElement.style.opacity    = '0';
+  renderer.domElement.style.transition = 'opacity 0.6s ease';
   container.appendChild(renderer.domElement);
 
   // Orbit controls
@@ -128,7 +147,7 @@ function init() {
   controls.enableDamping   = true;
   controls.dampingFactor   = 0.05;
   controls.autoRotate      = true;
-  controls.autoRotateSpeed = 0.6;
+  controls.autoRotateSpeed = 0.5;
   controls.minDistance     = 3;
   controls.maxDistance     = 20;
   controls.addEventListener('start', () => {
@@ -136,27 +155,76 @@ function init() {
     flyTarget = null;
   });
 
-  // White wireframe sphere
-  const sphereGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 40, 40);
-  const edgesGeo  = new THREE.EdgesGeometry(sphereGeo, 1);
-  scene.add(new THREE.LineSegments(
-    edgesGeo,
-    new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 })
-  ));
+  // Lights — sun on +X axis so UTC-based earth rotation aligns correctly
+  const sunLight = new THREE.DirectionalLight(0xffffff, 2.0);
+  sunLight.position.set(10, 3, 0);
+  scene.add(sunLight);
+  scene.add(new THREE.AmbientLight(0x111122, 0.3));
+
+  // Textures — fade canvas in when all loaded
+  const loadingManager = new THREE.LoadingManager();
+  loadingManager.onLoad = () => {
+    renderer.domElement.style.opacity = '1';
+  };
+  const loader = new THREE.TextureLoader(loadingManager);
+
+  // Earth group — axial tilt + Y rotation to match real UTC time
+  // At UTC 12:00, prime meridian (lng=0) faces the sun (+X).
+  // Each UTC hour = PI/12 radians of Y rotation.
+  const earthGroup = new THREE.Group();
+  earthGroup.rotation.z = -23.4 * Math.PI / 180;
+  const now = new Date();
+  const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
+  earthGroup.rotation.y = (utcHours - 12) * Math.PI / 12;
+  scene.add(earthGroup);
+
+  const geo = new THREE.IcosahedronGeometry(GLOBE_RADIUS, 12);
+
+  // Layer 1 — day texture (diffuse + specular + bump)
+  const dayMat = new THREE.MeshPhongMaterial({
+    map:         loader.load('/static/textures/earth-day.jpg'),
+    specularMap: loader.load('/static/textures/earth-specular.jpg'),
+    bumpMap:     loader.load('/static/textures/earth-topology.png'),
+    bumpScale:   0.04,
+  });
+  earthGroup.add(new THREE.Mesh(geo, dayMat));
+
+  // Layer 2 — city lights (night side, additive blend)
+  const nightMat = new THREE.MeshBasicMaterial({
+    map:         loader.load('/static/textures/earth-night.jpg'),
+    blending:    THREE.AdditiveBlending,
+    transparent: true,
+    opacity:     currentTheme === 'dark' ? 1.0 : 0.0,
+  });
+  lightsMesh = new THREE.Mesh(geo, nightMat);
+  lightsMesh.visible = currentTheme === 'dark';
+  earthGroup.add(lightsMesh);
+
+  // Layer 3 — cloud cover (slightly larger, additive blend)
+  const cloudMat = new THREE.MeshStandardMaterial({
+    map:         loader.load('/static/textures/earth-clouds.jpg'),
+    alphaMap:    loader.load('/static/textures/earth-clouds-alpha.jpg'),
+    transparent: true,
+    opacity:     0.8,
+    blending:    THREE.AdditiveBlending,
+  });
+  cloudsMesh = new THREE.Mesh(geo, cloudMat);
+  cloudsMesh.scale.setScalar(1.003);
+  earthGroup.add(cloudsMesh);
+
+  // Layer 4 — Fresnel atmosphere glow
+  const glowMesh = new THREE.Mesh(geo, getFresnelMat());
+  glowMesh.scale.setScalar(1.01);
+  earthGroup.add(glowMesh);
 
   // Starfield
   scene.add(makeStarfield(1000));
 
-  // GeoJSON land outlines
-  fetch('/static/geojson/ne_110m_land.json')
-    .then(r => r.json())
-    .then(data => scene.add(makeGeoLines(data)))
-    .catch(err => console.error('GeoJSON load failed:', err));
+  // Click detection sphere (in scene root, not earthGroup — unaffected by tilt)
+  scene.add(clickSphere);
 
-  // Click detection
+  // Event listeners
   renderer.domElement.addEventListener('click', onGlobeClick);
-
-  // Responsive resize
   window.addEventListener('resize', () => {
     const w = container.clientWidth;
     const h = container.clientHeight;
@@ -172,7 +240,6 @@ function init() {
 
 function animate() {
   requestAnimationFrame(animate);
-  // Smooth camera flyTo
   if (flyTarget) {
     camera.position.lerp(flyTarget, 0.06);
     if (camera.position.distanceTo(flyTarget) < 0.05) flyTarget = null;
@@ -190,7 +257,7 @@ function onGlobeClick(event) {
   clearTimeout(clickDebounce);
   clickDebounce = setTimeout(() => {
     const rect = renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(
+    const ndc  = new THREE.Vector2(
        ((event.clientX - rect.left) / rect.width)  * 2 - 1,
       -((event.clientY - rect.top)  / rect.height) * 2 + 1
     );
@@ -228,6 +295,11 @@ function setTexture(theme) {
   currentTheme = theme;
   if (renderer) {
     renderer.setClearColor(theme === 'dark' ? 0x060614 : 0xc8d8f0, 1);
+  }
+  if (lightsMesh) {
+    const isDark = theme === 'dark';
+    lightsMesh.visible         = isDark;
+    lightsMesh.material.opacity = isDark ? 1.0 : 0.0;
   }
 }
 
