@@ -71,7 +71,7 @@
     // Update globe wrapper background
     const wrapper = document.getElementById('globe-wrapper');
     if (wrapper) {
-      wrapper.style.background = theme === 'dark' ? '#00000a' : '#c8d8f0';
+      wrapper.style.background = theme === 'dark' ? '#0c0a06' : '#e0d8c0';
     }
   }
 
