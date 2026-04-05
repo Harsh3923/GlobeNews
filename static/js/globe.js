@@ -155,9 +155,14 @@ function init() {
     flyTarget = null;
   });
 
-  // Lights — sun on +X axis so UTC-based earth rotation aligns correctly
+  // Real-world day/night: move the sun rather than rotating the earth.
+  // This keeps the earth in standard orientation so all lat/lng math is correct.
+  // sunAngle = (12 − utcHours) × π/12 → at UTC 12 sun is at +X (noon over lng=0).
+  const now = new Date();
+  const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
+  const sunAngle = (12 - utcHours) * Math.PI / 12;
   const sunLight = new THREE.DirectionalLight(0xffffff, 2.0);
-  sunLight.position.set(10, 3, 0);
+  sunLight.position.set(10 * Math.cos(sunAngle), 3, -10 * Math.sin(sunAngle));
   scene.add(sunLight);
   scene.add(new THREE.AmbientLight(0x111122, 0.3));
 
@@ -168,14 +173,9 @@ function init() {
   };
   const loader = new THREE.TextureLoader(loadingManager);
 
-  // Earth group — axial tilt + Y rotation to match real UTC time
-  // At UTC 12:00, prime meridian (lng=0) faces the sun (+X).
-  // Each UTC hour = PI/12 radians of Y rotation.
+  // Earth group — axial tilt only; no Y rotation needed because the sun moves instead.
   earthGroup = new THREE.Group();
   earthGroup.rotation.z = -23.4 * Math.PI / 180;
-  const now = new Date();
-  const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
-  earthGroup.rotation.y = (utcHours - 12) * Math.PI / 12;
   scene.add(earthGroup);
 
   const geo = new THREE.IcosahedronGeometry(GLOBE_RADIUS, 12);
@@ -240,11 +240,34 @@ function init() {
 
 function animate() {
   requestAnimationFrame(animate);
+
   if (flyTarget) {
-    camera.position.lerp(flyTarget, 0.06);
-    if (camera.position.distanceTo(flyTarget) < 0.05) flyTarget = null;
+    // Quaternion slerp arcs the camera around the globe surface instead of
+    // cutting through it. controls.update() is intentionally skipped here —
+    // it would recompute camera.position from its own stale spherical state
+    // each frame and completely cancel the slerp.
+    const fromQ = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      camera.position.clone().normalize()
+    );
+    const toQ = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      flyTarget.clone().normalize()
+    );
+    fromQ.slerp(toQ, 0.07);
+    const newDist = camera.position.length() + (flyTarget.length() - camera.position.length()) * 0.07;
+    camera.position.set(0, 0, newDist).applyQuaternion(fromQ);
+    camera.lookAt(0, 0, 0);
+
+    if (camera.position.distanceTo(flyTarget) < 0.08) {
+      camera.position.copy(flyTarget);
+      camera.lookAt(0, 0, 0);
+      flyTarget = null;
+    }
+  } else {
+    controls.update();
   }
-  controls.update();
+
   renderer.render(scene, camera);
 }
 
