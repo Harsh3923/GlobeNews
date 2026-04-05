@@ -16,7 +16,7 @@ const ZOOM_ALTITUDES = {
   continent:    10.5,
 };
 
-let scene, camera, renderer, controls, pinMesh;
+let scene, camera, renderer, controls, pinMesh, earthGroup;
 let lightsMesh, cloudsMesh;
 let flyTarget = null;
 let currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
@@ -171,7 +171,7 @@ function init() {
   // Earth group — axial tilt + Y rotation to match real UTC time
   // At UTC 12:00, prime meridian (lng=0) faces the sun (+X).
   // Each UTC hour = PI/12 radians of Y rotation.
-  const earthGroup = new THREE.Group();
+  earthGroup = new THREE.Group();
   earthGroup.rotation.z = -23.4 * Math.PI / 180;
   const now = new Date();
   const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
@@ -264,7 +264,10 @@ function onGlobeClick(event) {
     raycaster.setFromCamera(ndc, camera);
     const hits = raycaster.intersectObject(clickSphere);
     if (hits.length > 0) {
-      const { lat, lng } = xyzToLatLng(hits[0].point);
+      // Transform world-space hit into earthGroup local space so lat/lng
+      // correctly accounts for the UTC Y-rotation and axial tilt.
+      const localPoint = earthGroup.worldToLocal(hits[0].point.clone());
+      const { lat, lng } = xyzToLatLng(localPoint);
       window.GlobeState.onLocationSelected(lat, lng);
     }
   }, 150);
@@ -273,22 +276,27 @@ function onGlobeClick(event) {
 // ── Public API ────────────────────────────────────────────────────────────────
 
 function flyTo(lat, lng, zoomLevel) {
-  if (!camera) return;
+  if (!camera || !earthGroup) return;
   controls.autoRotate = false;
   const alt = ZOOM_ALTITUDES[zoomLevel] ?? ZOOM_ALTITUDES.city;
-  flyTarget = latLngToXYZ(lat, lng, alt);
+  // localPos is in earthGroup space; convert to world space for camera target.
+  const localPos = latLngToXYZ(lat, lng, alt);
+  earthGroup.updateWorldMatrix(true, false);
+  flyTarget = earthGroup.localToWorld(localPos);
 }
 
 function dropPin(lat, lng) {
-  if (!scene) return;
-  if (pinMesh) scene.remove(pinMesh);
+  if (!earthGroup) return;
+  if (pinMesh) earthGroup.remove(pinMesh);
+  // Pin lives in earthGroup local space so it stays on the correct
+  // geographic location regardless of the earth's rotation state.
   const pos = latLngToXYZ(lat, lng, GLOBE_RADIUS + 0.08);
   pinMesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.06, 16, 16),
     new THREE.MeshBasicMaterial({ color: 0xef4444 })
   );
   pinMesh.position.copy(pos);
-  scene.add(pinMesh);
+  earthGroup.add(pinMesh);
 }
 
 function setTexture(theme) {
